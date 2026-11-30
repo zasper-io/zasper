@@ -92,6 +92,71 @@ func TestIgnoredFoldersAreNotWatchedButOrdinaryOnesAre(t *testing.T) {
 		"a folder called tests was not watched")
 }
 
+func TestHiddenFoldersAreNotWatched(t *testing.T) {
+	watch, projectDir := watchedProject(t)
+	for _, dir := range []string{".cache/deep", ".github"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(projectDir, dir), 0o755))
+	}
+	subscriber := subscribe(t, watch)
+	settle(subscriber)
+
+	for _, dir := range []string{".cache", ".cache/deep", ".github"} {
+		assert.NotContains(t, watched(watch), dir)
+	}
+	assert.Contains(t, watched(watch), ".")
+}
+
+// watched answers the folders the walk watches, relative to the project.
+func watched(watch *projectWatch) []string {
+	watch.mu.Lock()
+	defer watch.mu.Unlock()
+	folders := []string{}
+	for folder := range watch.tree {
+		folders = append(folders, filepath.ToSlash(watch.relative(folder)))
+	}
+	return folders
+}
+
+func TestALargeProjectIsWatchedNearestFirstWithinItsBudget(t *testing.T) {
+	watch, projectDir := watchedProject(t)
+	for _, dir := range []string{"a/deep", "b/deep"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(projectDir, dir), 0o755))
+	}
+	watch.budget = 0
+	for _, dir := range []string{"", "a", "b"} {
+		entries, err := os.ReadDir(filepath.Join(projectDir, dir))
+		require.NoError(t, err)
+		watch.budget += watchCost(len(entries))
+	}
+	subscriber := subscribe(t, watch)
+	settle(subscriber)
+
+	assert.ElementsMatch(t, []string{".", "a", "b"}, watched(watch))
+	watch.mu.Lock()
+	warned := watch.warned
+	watch.mu.Unlock()
+	assert.True(t, warned, "running out of budget was not logged")
+	assert.True(t, hears(subscriber, filepath.Join(projectDir, "b", "notes.txt"), 5*time.Second))
+}
+
+func TestARemovedFolderGivesBackItsWatch(t *testing.T) {
+	watch, projectDir := watchedProject(t)
+	require.NoError(t, os.MkdirAll(filepath.Join(projectDir, "gone"), 0o755))
+	subscriber := subscribe(t, watch)
+	settle(subscriber)
+	watch.mu.Lock()
+	before := watch.spent
+	watch.mu.Unlock()
+
+	require.NoError(t, os.Remove(filepath.Join(projectDir, "gone")))
+	settle(subscriber)
+
+	assert.NotContains(t, watched(watch), "gone")
+	watch.mu.Lock()
+	defer watch.mu.Unlock()
+	assert.Less(t, watch.spent, before)
+}
+
 func TestAnUnreadableFolderDoesNotStopTheRestBeingWatched(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs a folder the test cannot read")
