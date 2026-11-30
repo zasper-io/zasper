@@ -3,6 +3,7 @@ package search
 import (
 	"io/fs"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -114,6 +115,12 @@ func walkProject(root string, withIgnored bool) []projectFile {
 				inIgnored = append(inIgnored, path)
 			}
 			return nil
+		}
+		// WalkDir does not follow a link to a folder, so it would be offered as a file that cannot be opened.
+		if entry.Type()&fs.ModeSymlink != 0 {
+			if target, err := os.Stat(path); err == nil && target.IsDir() {
+				return nil
+			}
 		}
 		if ignored {
 			ignoredCount++

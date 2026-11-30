@@ -1,12 +1,9 @@
 package content
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-
-	"github.com/zasper-io/zasper/internal/pathsafe"
 
 	"github.com/rs/zerolog/log"
 )
@@ -48,7 +45,12 @@ func (p Project) SafePath(path string) string {
 	return filepath.Join(p.root, relative)
 }
 
-// safeWritePath is SafePath for a write, which reports a path outside the project as an error.
+/*
+safeWritePath is SafePath for a write, which reports a path outside the project as an error.
+
+Containment is by the path as written, as in Jupyter: a link inside the project is followed wherever it
+points, for a write as for a read, so a folder linked in from elsewhere works like any other.
+*/
 func (p Project) safeWritePath(path string) (string, error) {
 	osPath := p.SafePath(path)
 	if osPath == "" {
@@ -56,8 +58,6 @@ func (p Project) safeWritePath(path string) (string, error) {
 	}
 	return osPath, nil
 }
-
-var errLinkOutside = errors.New("this is a link to something outside the project, so it is not saved through")
 
 // savePath is safeWritePath for a save, which replaces an existing file: see throughLink.
 func (p Project) savePath(path string) (string, error) {
@@ -68,29 +68,14 @@ func (p Project) savePath(path string) (string, error) {
 	return p.throughLink(osPath)
 }
 
-/*
-throughLink answers the file a write to osPath should replace. For a symbolic link that is the file it
-points to, so that saving keeps the link rather than swapping it for a copy. A link that leads out of the
-project is refused, since writing there is writing somewhere the project directory does not cover.
-*/
+// throughLink answers the file a write to osPath should replace. For a symbolic link that is the file it
+// points to, so that saving keeps the link rather than swapping it for a copy.
 func (p Project) throughLink(osPath string) (string, error) {
 	info, err := os.Lstat(osPath)
 	if err != nil || info.Mode()&os.ModeSymlink == 0 {
 		return osPath, nil
 	}
-
-	resolved, err := filepath.EvalSymlinks(osPath)
-	if err != nil {
-		return "", err
-	}
-	root, err := filepath.EvalSymlinks(p.root)
-	if err != nil {
-		return "", err
-	}
-	if _, ok := pathsafe.Within(root, resolved); !ok {
-		return "", errLinkOutside
-	}
-	return resolved, nil
+	return filepath.EvalSymlinks(osPath)
 }
 
 // outsideProject reports whether any of paths resolves outside the project directory. A name that only

@@ -71,7 +71,11 @@ func (p Project) applyFileEdits(file FileEdits) (int, error) {
 	if filepath.Ext(file.Path) == ".ipynb" {
 		return 0, fmt.Errorf("%s is a notebook, which is edited as cells", file.Path)
 	}
-	osPath := p.SafePath(file.Path)
+	// As a save does: through a link to the file it points to, and never out of the project.
+	osPath, err := p.savePath(file.Path)
+	if err != nil {
+		return 0, err
+	}
 	info, err := os.Lstat(osPath)
 	if err != nil {
 		return 0, err

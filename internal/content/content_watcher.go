@@ -16,6 +16,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/rs/zerolog/log"
 	"github.com/zasper-io/zasper/internal/httpx"
+	"github.com/zasper-io/zasper/internal/pathsafe"
 )
 
 var upgrader = websocket.Upgrader{
@@ -63,6 +64,9 @@ type watchSubscriber struct {
 	reload  bool
 	// The files this client has open, reported wherever they are and sent with their hash.
 	wants map[string]struct{}
+	// The files it has open through a link, by the path the link leads to: a change is reported at that
+	// path, and the client asked under the link's.
+	through map[string][]string
 	// Questions for this client, such as what an open file holds that is not saved.
 	asks chan []byte
 }
@@ -141,6 +145,7 @@ func (p *projectWatch) subscribe() (*watchSubscriber, error) {
 		changed: make(chan struct{}, 1),
 		pending: map[string]string{},
 		wants:   map[string]struct{}{},
+		through: map[string][]string{},
 		asks:    make(chan []byte, 16),
 	}
 	p.subscribers[subscriber] = struct{}{}
@@ -156,6 +161,7 @@ func (p *projectWatch) want(subscriber *watchSubscriber, paths []string) {
 	defer p.mu.Unlock()
 
 	subscriber.wants = map[string]struct{}{}
+	subscriber.through = map[string][]string{}
 	for _, path := range paths {
 		clean := filepath.ToSlash(filepath.Clean(path))
 		if clean == "." || filepath.IsAbs(clean) || strings.HasPrefix(clean, "/") || clean == ".." ||
@@ -163,7 +169,11 @@ func (p *projectWatch) want(subscriber *watchSubscriber, paths []string) {
 			continue
 		}
 		subscriber.wants[clean] = struct{}{}
-		dir := filepath.Dir(filepath.Join(p.root, filepath.FromSlash(clean)))
+		real := p.realPath(clean)
+		if real != clean {
+			subscriber.through[real] = append(subscriber.through[real], clean)
+		}
+		dir := filepath.Dir(filepath.Join(p.root, filepath.FromSlash(real)))
 		if _, watched := p.tree[dir]; watched || p.watcher == nil {
 			continue
 		}
@@ -171,6 +181,43 @@ func (p *projectWatch) want(subscriber *watchSubscriber, paths []string) {
 			log.Debug().Err(err).Str("path", dir).Msg("could not watch the folder of an open file")
 		}
 	}
+}
+
+/*
+realPath is the path, relative to the project, at which the watch reports a change to the file opened as
+clean: where its links lead, since the watch never sees a path through a link. A file a link leads to
+outside the project is watched where it is, so its path begins with "..". A path that does not resolve is
+answered as it is.
+*/
+func (p *projectWatch) realPath(clean string) string {
+	resolved, err := filepath.EvalSymlinks(filepath.Join(p.root, filepath.FromSlash(clean)))
+	if err != nil {
+		return clean
+	}
+	// Inside the project, relative to the root as the walk spells it, which may itself be a link
+	// (/tmp is /private/tmp).
+	if root, err := filepath.EvalSymlinks(p.root); err == nil {
+		if relative, ok := pathsafe.Within(root, resolved); ok {
+			return filepath.ToSlash(relative)
+		}
+	}
+	relative, err := filepath.Rel(p.root, resolved)
+	if err != nil {
+		return clean
+	}
+	return filepath.ToSlash(relative)
+}
+
+// openedThrough answers the paths, through links, by which clients have the file at path open.
+func (p *projectWatch) openedThrough(path string) []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	var names []string
+	for subscriber := range p.subscribers {
+		names = append(names, subscriber.through[path]...)
+	}
+	return names
 }
 
 // wanted says whether any client has path open.
@@ -258,7 +305,8 @@ func (p *projectWatch) reported(path string) bool {
 	p.mu.Lock()
 	_, inTree := p.tree[filepath.Dir(path)]
 	p.mu.Unlock()
-	return inTree || p.wanted(p.relative(path))
+	relative := p.relative(path)
+	return inTree || p.wanted(relative) || len(p.openedThrough(relative)) > 0
 }
 
 func (p *projectWatch) relative(path string) string {
@@ -296,13 +344,20 @@ func (p *projectWatch) run(watcher *fsnotify.Watcher, root string) {
 			}
 			if event.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Remove|fsnotify.Rename) != 0 && p.reported(event.Name) {
 				path := p.relative(event.Name)
+				aliases := p.openedThrough(path)
 				hash := ""
-				if p.wanted(path) {
+				if p.wanted(path) || len(aliases) > 0 {
 					if data, err := os.ReadFile(event.Name); err == nil {
 						hash = contentHash(data)
 					}
 				}
-				p.notify(path, hash)
+				// A file outside the project is only news under the name it was opened by.
+				if !strings.HasPrefix(path, "../") {
+					p.notify(path, hash)
+				}
+				for _, alias := range aliases {
+					p.notify(alias, hash)
+				}
 			}
 		case err, ok := <-watcher.Errors:
 			if !ok {
