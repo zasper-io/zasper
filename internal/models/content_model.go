@@ -16,6 +16,8 @@ type ContentModel struct {
 	// Ignored is what git would not track. Set on listing entries only, since it is a property of
 	// where a file sits rather than of the file, and the file browser dims those rows.
 	Ignored bool `json:"ignored"`
+	// Link is where a symbolic link points, as the link itself spells it. Set on listing entries only.
+	Link string `json:"link,omitempty"`
 }
 
 // sort interface

@@ -54,6 +54,12 @@ describe('describeEntry', () => {
     expect(description).toContain('ignored by git');
   });
 
+  it('says where a link points', () => {
+    expect(describeEntry(entry({ type: 'directory', path: 'data', link: '/srv/data' }))).toBe(
+      'data · link to /srv/data'
+    );
+  });
+
   it("leaves out a directory's own size, which says nothing about what is in it", () => {
     expect(describeEntry(entry({ type: 'directory', path: 'src', size: 96 }))).toBe('src');
   });

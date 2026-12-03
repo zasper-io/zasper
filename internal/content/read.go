@@ -29,7 +29,8 @@ func (p Project) GetContent(relativePath string, contentType string, format stri
 	log.Debug().Msgf("getting content for path : %s", relativePath)
 	// get path info
 	osPath := p.SafePath(relativePath)
-	info, err := os.Lstat(osPath)
+	// Stat, not Lstat: a link to a folder is opened as the folder it points to.
+	info, err := os.Stat(osPath)
 
 	if err != nil {
 		return models.ContentModel{}, err
@@ -95,7 +96,7 @@ func (p Project) getDirectoryModel(relativePath string) (models.ContentModel, er
 	log.Debug().Msgf("relative path %s", relativePath)
 	abspath := p.SafePath(relativePath)
 
-	info, err := os.Lstat(abspath)
+	info, err := os.Stat(abspath)
 	if err != nil {
 		return models.ContentModel{}, err
 	}
@@ -162,6 +163,15 @@ func getFileModel(abspath, relativePath, fileName string) (models.ContentModel, 
 	if err != nil {
 		return models.ContentModel{}, err
 	}
+	link := ""
+	if info.Mode()&os.ModeSymlink != 0 {
+		link, _ = os.Readlink(osPath)
+		// Described by what it points to, so a link to a folder lists as a folder. A broken link has
+		// nothing to point to, and stays a file.
+		if target, err := os.Stat(osPath); err == nil {
+			info = target
+		}
+	}
 	contentType := contentTypeFor(fileName, info.IsDir())
 
 	path := relativePath + "/" + fileName
@@ -170,13 +180,14 @@ func getFileModel(abspath, relativePath, fileName string) (models.ContentModel, 
 	}
 
 	output := models.ContentModel{
-		Name:         info.Name(),
+		Name:         fileName,
 		Path:         path,
 		ContentType:  contentType,
 		Created:      info.ModTime().UTC().Format(time.RFC3339),
 		LastModified: info.ModTime().UTC().Format(time.RFC3339),
 		Size:         info.Size(),
-		Writable:     isWritable(osPath, info)}
+		Writable:     isWritable(osPath, info),
+		Link:         link}
 	return output, nil
 
 }

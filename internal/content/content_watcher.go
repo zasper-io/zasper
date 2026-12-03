@@ -3,7 +3,6 @@ package content
 import (
 	"encoding/json"
 	"errors"
-	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,6 +15,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/rs/zerolog/log"
 	"github.com/zasper-io/zasper/internal/httpx"
+	"github.com/zasper-io/zasper/internal/pathsafe"
 )
 
 var upgrader = websocket.Upgrader{
@@ -40,8 +40,13 @@ type projectWatch struct {
 	watcher     *fsnotify.Watcher
 	subscribers map[*watchSubscriber]struct{}
 	// The folders the walk of the project watches, so that a folder watched only for a file someone has
-	// open reports that file and nothing else in it.
-	tree map[string]struct{}
+	// open reports that file and nothing else in it. Each holds what its watch cost.
+	tree map[string]int
+	// What the walk may spend on watches, and has spent: see watchCost.
+	budget int
+	spent  int
+	// Whether running out of budget has been logged, which happens once per watch.
+	warned bool
 	// Who last wrote each path through Zasper and named themselves, and the hash of what they wrote.
 	writers map[string]writer
 	// Questions asked of the clients, by id, and where their answers go.
@@ -63,6 +68,9 @@ type watchSubscriber struct {
 	reload  bool
 	// The files this client has open, reported wherever they are and sent with their hash.
 	wants map[string]struct{}
+	// The files it has open through a link, by the path the link leads to: a change is reported at that
+	// path, and the client asked under the link's.
+	through map[string][]string
 	// Questions for this client, such as what an open file holds that is not saved.
 	asks chan []byte
 }
@@ -98,8 +106,9 @@ func newProjectWatch(root string) *projectWatch {
 	return &projectWatch{
 		root:        root,
 		subscribers: map[*watchSubscriber]struct{}{},
-		tree:        map[string]struct{}{},
+		tree:        map[string]int{},
 		writers:     map[string]writer{},
+		budget:      defaultWatchBudget(),
 	}
 }
 
@@ -141,6 +150,7 @@ func (p *projectWatch) subscribe() (*watchSubscriber, error) {
 		changed: make(chan struct{}, 1),
 		pending: map[string]string{},
 		wants:   map[string]struct{}{},
+		through: map[string][]string{},
 		asks:    make(chan []byte, 16),
 	}
 	p.subscribers[subscriber] = struct{}{}
@@ -156,6 +166,7 @@ func (p *projectWatch) want(subscriber *watchSubscriber, paths []string) {
 	defer p.mu.Unlock()
 
 	subscriber.wants = map[string]struct{}{}
+	subscriber.through = map[string][]string{}
 	for _, path := range paths {
 		clean := filepath.ToSlash(filepath.Clean(path))
 		if clean == "." || filepath.IsAbs(clean) || strings.HasPrefix(clean, "/") || clean == ".." ||
@@ -163,7 +174,11 @@ func (p *projectWatch) want(subscriber *watchSubscriber, paths []string) {
 			continue
 		}
 		subscriber.wants[clean] = struct{}{}
-		dir := filepath.Dir(filepath.Join(p.root, filepath.FromSlash(clean)))
+		real := p.realPath(clean)
+		if real != clean {
+			subscriber.through[real] = append(subscriber.through[real], clean)
+		}
+		dir := filepath.Dir(filepath.Join(p.root, filepath.FromSlash(real)))
 		if _, watched := p.tree[dir]; watched || p.watcher == nil {
 			continue
 		}
@@ -171,6 +186,43 @@ func (p *projectWatch) want(subscriber *watchSubscriber, paths []string) {
 			log.Debug().Err(err).Str("path", dir).Msg("could not watch the folder of an open file")
 		}
 	}
+}
+
+/*
+realPath is the path, relative to the project, at which the watch reports a change to the file opened as
+clean: where its links lead, since the watch never sees a path through a link. A file a link leads to
+outside the project is watched where it is, so its path begins with "..". A path that does not resolve is
+answered as it is.
+*/
+func (p *projectWatch) realPath(clean string) string {
+	resolved, err := filepath.EvalSymlinks(filepath.Join(p.root, filepath.FromSlash(clean)))
+	if err != nil {
+		return clean
+	}
+	// Inside the project, relative to the root as the walk spells it, which may itself be a link
+	// (/tmp is /private/tmp).
+	if root, err := filepath.EvalSymlinks(p.root); err == nil {
+		if relative, ok := pathsafe.Within(root, resolved); ok {
+			return filepath.ToSlash(relative)
+		}
+	}
+	relative, err := filepath.Rel(p.root, resolved)
+	if err != nil {
+		return clean
+	}
+	return filepath.ToSlash(relative)
+}
+
+// openedThrough answers the paths, through links, by which clients have the file at path open.
+func (p *projectWatch) openedThrough(path string) []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	var names []string
+	for subscriber := range p.subscribers {
+		names = append(names, subscriber.through[path]...)
+	}
+	return names
 }
 
 // wanted says whether any client has path open.
@@ -229,7 +281,9 @@ func (p *projectWatch) unsubscribe(subscriber *watchSubscriber) {
 	if len(p.subscribers) == 0 && p.watcher != nil {
 		p.watcher.Close()
 		p.watcher = nil
-		p.tree = map[string]struct{}{}
+		p.tree = map[string]int{}
+		p.spent = 0
+		p.warned = false
 	}
 }
 
@@ -258,7 +312,8 @@ func (p *projectWatch) reported(path string) bool {
 	p.mu.Lock()
 	_, inTree := p.tree[filepath.Dir(path)]
 	p.mu.Unlock()
-	return inTree || p.wanted(p.relative(path))
+	relative := p.relative(path)
+	return inTree || p.wanted(relative) || len(p.openedThrough(relative)) > 0
 }
 
 func (p *projectWatch) relative(path string) string {
@@ -279,6 +334,9 @@ func (p *projectWatch) run(watcher *fsnotify.Watcher, root string) {
 			if !ok {
 				return
 			}
+			if event.Has(fsnotify.Remove) || event.Has(fsnotify.Rename) {
+				p.forget(event.Name)
+			}
 			// A folder that has just appeared is watched too, with whatever is already inside it: `git
 			// clone` and `mkdir -p` make a whole tree before any one level of it could be reported.
 			if event.Has(fsnotify.Create) {
@@ -296,13 +354,20 @@ func (p *projectWatch) run(watcher *fsnotify.Watcher, root string) {
 			}
 			if event.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Remove|fsnotify.Rename) != 0 && p.reported(event.Name) {
 				path := p.relative(event.Name)
+				aliases := p.openedThrough(path)
 				hash := ""
-				if p.wanted(path) {
+				if p.wanted(path) || len(aliases) > 0 {
 					if data, err := os.ReadFile(event.Name); err == nil {
 						hash = contentHash(data)
 					}
 				}
-				p.notify(path, hash)
+				// A file outside the project is only news under the name it was opened by.
+				if !strings.HasPrefix(path, "../") {
+					p.notify(path, hash)
+				}
+				for _, alias := range aliases {
+					p.notify(alias, hash)
+				}
 			}
 		case err, ok := <-watcher.Errors:
 			if !ok {
@@ -314,36 +379,88 @@ func (p *projectWatch) run(watcher *fsnotify.Watcher, root string) {
 }
 
 /*
-watchTree adds dir and the folders under it, leaving out what ProjectIgnores skips, so a folder called
-tests or build is watched like any other. A folder that cannot be read or watched is passed over rather
-than ending the walk, so the rest of the project is still watched.
+watchTree adds dir and the folders under it, nearest first, so that when the budget runs out on a large
+project the folders left unwatched are the deep ones nobody has open in the tree. Hidden folders and what
+ProjectIgnores skips are left out, so a folder called tests or build is watched like any other. A link to
+a folder is never followed. A folder that cannot be read or watched is passed over rather than ending the
+walk.
 */
 func (p *projectWatch) watchTree(watcher *fsnotify.Watcher, root, dir string) {
 	ignores := NewProjectIgnores(root)
+	if dir != root && (isHidden(filepath.Base(dir)) || ignores.Skips(dir, true)) {
+		return
+	}
 
-	filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+	queue := []string{dir}
+	for len(queue) > 0 {
+		folder := queue[0]
+		queue = queue[1:]
+
+		entries, err := os.ReadDir(folder)
 		if err != nil {
-			log.Debug().Err(err).Str("path", path).Msg("not watching a folder that cannot be read")
-			return nil
+			log.Debug().Err(err).Str("path", folder).Msg("not watching a folder that cannot be read")
+			continue
 		}
-		if !entry.IsDir() {
-			return nil
+		cost := watchCost(len(entries))
+		if !p.spend(cost) {
+			return
 		}
-		if path != root && ignores.Skips(path, true) {
-			return fs.SkipDir
-		}
-		if err := watcher.Add(path); err != nil {
+		if err := watcher.Add(folder); err != nil {
+			p.forgetCost(cost)
 			if errors.Is(err, fsnotify.ErrClosed) {
-				return fs.SkipAll
+				return
 			}
-			log.Debug().Err(err).Str("path", path).Msg("could not watch a folder; changes in it will not refresh the file browser")
-			return fs.SkipDir
+			log.Debug().Err(err).Str("path", folder).Msg("could not watch a folder; changes in it will not refresh the file browser")
+			continue
 		}
 		p.mu.Lock()
-		p.tree[path] = struct{}{}
+		p.tree[folder] = cost
 		p.mu.Unlock()
-		return nil
-	})
+
+		for _, entry := range entries {
+			path := filepath.Join(folder, entry.Name())
+			if entry.IsDir() && !isHidden(entry.Name()) && !ignores.Skips(path, true) {
+				queue = append(queue, path)
+			}
+		}
+	}
+}
+
+func isHidden(name string) bool {
+	return strings.HasPrefix(name, ".")
+}
+
+// spend takes cost from the budget, or says once that the project is too large to watch whole.
+func (p *projectWatch) spend(cost int) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if p.spent+cost > p.budget {
+		if !p.warned {
+			p.warned = true
+			log.Warn().Msgf("%s is too large to watch whole, so changes in its deeper folders show in the file browser only when it is refreshed", p.root)
+		}
+		return false
+	}
+	p.spent += cost
+	return true
+}
+
+func (p *projectWatch) forgetCost(cost int) {
+	p.mu.Lock()
+	p.spent -= cost
+	p.mu.Unlock()
+}
+
+// forget gives back what a folder's watch cost once the folder has gone.
+func (p *projectWatch) forget(path string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if cost, ok := p.tree[path]; ok {
+		delete(p.tree, path)
+		p.spent -= cost
+	}
 }
 
 /*

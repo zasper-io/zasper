@@ -4,6 +4,8 @@ interface ConfirmDeleteDialogProps {
   /** Everything about to go: one name, or several when a selection is being deleted. */
   names: string[];
   isFolder: boolean;
+  /** A link to a folder, whose delete removes the link and leaves the folder. */
+  isLink?: boolean;
   deleting: boolean;
   onConfirm: () => void;
   onCancel: () => void;
@@ -11,12 +13,13 @@ interface ConfirmDeleteDialogProps {
 
 /** Asked before anything is deleted from the file browser: there is no undo and no trash. */
 export default function ConfirmDeleteDialog(props: ConfirmDeleteDialogProps) {
-  const { names, isFolder, deleting } = props;
+  const { names, isFolder, isLink = false, deleting } = props;
   const several = names.length > 1;
+  const one = isLink ? 'link' : isFolder ? 'folder' : 'file';
 
   return (
     <ConfirmDialog
-      title={several ? 'Delete items' : isFolder ? 'Delete folder' : 'Delete file'}
+      title={several ? 'Delete items' : `Delete ${one}`}
       confirmLabel="Delete"
       busyLabel="Deleting…"
       busy={deleting}
@@ -35,9 +38,11 @@ export default function ConfirmDeleteDialog(props: ConfirmDeleteDialogProps) {
         ) : (
           <p>
             Delete <strong>{names[0]}</strong>
-            {isFolder ? ' and everything inside it' : ''}?
+            {isFolder && !isLink ? ' and everything inside it' : ''}?
             <br />
-            This cannot be undone.
+            {isLink
+              ? 'Only the link goes; the folder it points to stays.'
+              : 'This cannot be undone.'}
           </p>
         )}
       </div>

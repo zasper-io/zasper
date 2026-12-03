@@ -127,7 +127,12 @@ const DirectoryItem = ({
     { label: 'Duplicate', icon: 'files' as const, action: () => copyTo(scope, parentDir) },
     { label: 'Copy Path', icon: 'link' as const, action: () => copyPath(scope) },
     {
-      label: scope.length > 1 ? `Delete ${scope.length} Items` : 'Delete Folder',
+      label:
+        scope.length > 1
+          ? `Delete ${scope.length} Items`
+          : data.link !== undefined
+            ? 'Delete Link'
+            : 'Delete Folder',
       icon: 'trash-2' as const,
       action: remove.ask,
       danger: true,
@@ -217,6 +222,7 @@ const DirectoryItem = ({
         <ConfirmDeleteDialog
           names={scope.map(baseName)}
           isFolder
+          isLink={data.link !== undefined}
           deleting={remove.deleting}
           onConfirm={remove.confirm}
           onCancel={remove.cancel}

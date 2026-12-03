@@ -54,6 +54,9 @@ export function entryDescription(entry: ContentEntry): string {
 function entryFacts(entry: ContentEntry, readOnly: boolean): string[] {
   const parts: string[] = [];
 
+  if (entry.link !== undefined) {
+    parts.push(`link to ${entry.link}`);
+  }
   // A directory's size is the size of the directory itself, which means nothing to a reader.
   if (entry.type !== 'directory' && entry.size !== undefined) {
     parts.push(formatSize(entry.size));

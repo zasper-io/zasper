@@ -15,6 +15,8 @@ import {
   openMenu,
   openTabs,
   renderBrowser,
+  rootListing,
+  srcListing,
   row,
   setUpFileBrowser,
   tree,
@@ -140,6 +142,28 @@ describe('FileBrowser', () => {
       openMenu('src', 'Delete Folder');
 
       expect(screen.getByRole('dialog')).toHaveTextContent('everything inside it');
+    });
+
+    it('says a link to a folder goes alone, leaving the folder', async () => {
+      const linked = {
+        name: 'data',
+        path: 'data',
+        type: 'directory',
+        content: [],
+        link: '/srv/data',
+      };
+      getDirectory.mockImplementation((path: string) =>
+        Promise.resolve(
+          path === '' ? { ...rootListing, content: [...rootListing.content, linked] } : srcListing
+        )
+      );
+      await renderBrowser();
+
+      openMenu('data', 'Delete Link');
+
+      const dialog = screen.getByRole('dialog');
+      expect(dialog).toHaveTextContent('the folder it points to stays');
+      expect(dialog).not.toHaveTextContent('everything inside it');
     });
   });
 

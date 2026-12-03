@@ -24,6 +24,8 @@ export interface ContentEntry {
   /** What git would not track. Dimmed rather than hidden: a file you went looking for should be
    *  findable even if it is generated. */
   ignored?: boolean;
+  /** Where a symbolic link points, as the link spells it. A link to a folder is listed as one. */
+  link?: string;
 }
 
 /** The server's content model; `content` varies with the requested type. */

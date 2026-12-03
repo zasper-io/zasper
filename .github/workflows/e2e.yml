@@ -99,7 +99,9 @@ jobs:
 
       - name: Install the Ruby kernel
         run: |
-          # ffi-rzmq loads libzmq.so, which only the -dev package links.
+          # ffi-rzmq loads libzmq.so, which only the -dev package links. The runner image's package list
+          # goes stale, and installing from it 404s once Ubuntu replaces a dependency.
+          sudo apt-get update
           sudo apt-get install -y libzmq3-dev
           gem install iruby
           iruby register --force
