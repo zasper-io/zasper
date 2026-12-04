@@ -171,6 +171,7 @@ serves every distribution. There is no `.deb` or `.rpm` yet.
 
 | Platform | Architecture | Archive |
 | --- | --- | --- |
+| macOS | Apple Silicon and Intel | `zasper-webapp-<version>-darwin-universal.pkg` (installer) |
 | macOS | Apple Silicon | `zasper-webapp-<version>-darwin-arm64.tar.gz` |
 | macOS | Intel | `zasper-webapp-<version>-darwin-amd64.tar.gz` |
 | Linux | x86-64 | `zasper-webapp-<version>-linux-amd64.tar.gz` |
@@ -179,6 +180,11 @@ serves every distribution. There is no `.deb` or `.rpm` yet.
 | Windows | x86-64 | `zasper-webapp-<version>-windows-amd64.zip` |
 | Windows | ARM64 | `zasper-webapp-<version>-windows-arm64.zip` |
 | Windows | i386 | `zasper-webapp-<version>-windows-386.zip` |
+
+On a Mac, the `.pkg` is the one to open from Finder: macOS refuses a downloaded command-line binary
+opened there, even a notarized one. It installs `zasper` to `/usr/local/zasper` and links it from
+`/usr/local/bin`. To remove it: `sudo rm -rf /usr/local/zasper /usr/local/bin/zasper && sudo pkgutil
+--forget io.zasper.zasper`.
 
 Each release carries a `zasper_<version>_checksums.txt`. Verify a download with
 `sha256sum -c zasper_<version>_checksums.txt --ignore-missing`. The same archives are listed on the

@@ -154,3 +154,91 @@ jobs:
         with:
           version: '~> v2'
           args: release --clean --release-notes=${{ runner.temp }}/release-notes.md
+
+  # A notarized bare binary opened from Finder after a download is still refused by Gatekeeper, and a
+  # binary cannot carry its notarization ticket. A stapled .pkg can, so Mac users get an installer.
+  # GoReleaser builds a .pkg only in Pro, and only on macOS, so this is a macOS job of its own.
+  macos-pkg:
+    name: Build the macOS installer
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: write
+    runs-on: macos-latest
+    env:
+      MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+      MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
+      MACOS_INSTALLER_P12: ${{ secrets.MACOS_INSTALLER_P12 }}
+      MACOS_INSTALLER_PASSWORD: ${{ secrets.MACOS_INSTALLER_PASSWORD }}
+      MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+      MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+      MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # Until the Developer ID Installer certificate is in the secrets, a release goes out without the
+      # installer rather than failing after GoReleaser has already published it.
+      - name: The installer certificate is configured
+        id: certificate
+        run: |
+          if [ -n "$MACOS_INSTALLER_P12" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::MACOS_INSTALLER_P12 is not set, so this release has no macOS installer."
+          fi
+
+      # The binaries GoReleaser already signed and notarized, checked against the release's checksums.
+      - name: Download the macOS binaries
+        if: steps.certificate.outputs.configured == 'true'
+        run: scripts/macos-pkg-download.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/download"
+
+      - name: Build, sign and notarize the installer
+        if: steps.certificate.outputs.configured == 'true'
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}" scripts/macos-pkg.sh \
+            "$RUNNER_TEMP/download/arm64/zasper" "$RUNNER_TEMP/download/amd64/zasper" "$RUNNER_TEMP/pkg"
+
+      # The checksums file gains the installer's line, replacing any from an earlier run of this job.
+      - name: Add the installer to the release
+        if: steps.certificate.outputs.configured == 'true'
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          name="zasper-webapp-$version-darwin-universal.pkg"
+          sums="$RUNNER_TEMP/download/zasper_${version}_checksums.txt"
+          grep -v "  $name\$" "$sums" > "$sums.new" || true
+          (cd "$RUNNER_TEMP/pkg" && shasum -a 256 "$name") >> "$sums.new"
+          mv "$sums.new" "$sums"
+          gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP/pkg/$name" "$sums" --clobber
+
+  # On a pull request, the installer is built unsigned from the latest release's binaries, so a broken
+  # macos-pkg.sh shows up before a tag does.
+  macos-pkg-rehearsal:
+    name: Rehearse the macOS installer
+    needs: verify
+    if: "!startsWith(github.ref, 'refs/tags/')"
+    runs-on: macos-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Build the installer, unsigned
+        run: |
+          tag="$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          scripts/macos-pkg-download.sh "$tag" "$RUNNER_TEMP/download"
+          VERSION="${tag#v}" UNSIGNED=1 scripts/macos-pkg.sh \
+            "$RUNNER_TEMP/download/arm64/zasper" "$RUNNER_TEMP/download/amd64/zasper" "$RUNNER_TEMP/pkg"
+          pkgutil --payload-files "$RUNNER_TEMP/pkg/"*.pkg
+
+      # Installed for real: the link is made, and a /usr/local/bin owned by the user, as Homebrew leaves
+      # it on an Intel Mac, keeps its owner and mode.
+      - name: Install it
+        run: |
+          sudo mkdir -p /usr/local/bin
+          sudo chown "$USER" /usr/local/bin
+          before="$(stat -f '%Su %Sp' /usr/local/bin)"
+          sudo installer -pkg "$RUNNER_TEMP/pkg/"*.pkg -target /
+          test "$(stat -f '%Su %Sp' /usr/local/bin)" = "$before"
+          test "$(readlink /usr/local/bin/zasper)" = /usr/local/zasper/zasper
+          /usr/local/bin/zasper --version
