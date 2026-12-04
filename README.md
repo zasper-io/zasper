@@ -111,7 +111,7 @@ The methodology and full results are in the
 
 ## Installation
 
-Current release version: `v2.3.0`
+Current release version: `v2.3.1`
 
 | Platform | Support |
 | --- | --- |
