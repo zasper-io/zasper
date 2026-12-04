@@ -4,6 +4,40 @@ All notable changes to Zasper are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Zasper follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.1] — 2026-12-04
+
+2.3.1 fixes Zasper opened on a large folder, such as a home folder, where watching it for changes used up
+every file the server could open and the file browser could no longer read folders. Symbolic links to
+folders now open as folders.
+
+### Upgrading from 2.3.0
+
+- **Links are followed wherever they point, as in JupyterLab.** A link inside the project to a file or
+  folder outside it now opens, and saving it writes to the file it points to; a save through such a link
+  used to be refused. Deleting or renaming a link acts on the link alone, never on what it points to.
+- **On a large project, some changes show only after a refresh.** Hidden folders are no longer watched,
+  and on a project too large to watch whole, the deepest folders are left unwatched. A file you have
+  open is still watched wherever it is.
+
+### Fixed
+
+- Zasper opened on a large folder no longer runs out of open files. The file browser said
+  `too many open files` and *Could not be read*, and saves and starting kernels could fail the same way.
+  The watcher now takes at most a quarter of what the server may open (a quarter of inotify's watches on
+  Linux), watching the nearest folders first.
+- A symbolic link to a folder is listed and opened as a folder, and its tooltip says where it points.
+  It used to be listed as a file that could not be opened.
+- A file open through a link is told when the file changes on disk.
+- An agent's edit to a linked file keeps the link, rather than replacing it with a copy.
+- File search no longer offers a link to a folder as a file.
+- A long kernel name ends in an ellipsis instead of wrapping out of the pill.
+
+### Security
+
+- Patched the frontend's DOMPurify (3.5.1: SAFE_FOR_TEMPLATES bypasses) and React Router (7.18.7: XSS in
+  meta-refresh attributes and prototype pollution; the server-rendering issues do not apply).
+- Patched build and test tooling: ws 8.23.1, cross-spawn 7.1.2 and minimatch 11.0.10.
+
 ## [2.3.0] — 2026-11-26
 
 2.3.0 grows the agent panel. OpenCode joins it, an agent is signed in from the panel, its settings,
@@ -513,6 +547,7 @@ Pre-release.
 
 First public pre-release.
 
+[2.3.1]: https://github.com/zasper-io/zasper/releases/tag/v2.3.1
 [2.3.0]: https://github.com/zasper-io/zasper/releases/tag/v2.3.0
 [2.2.0]: https://github.com/zasper-io/zasper/releases/tag/v2.2.0
 [2.1.0]: https://github.com/zasper-io/zasper/releases/tag/v2.1.0
