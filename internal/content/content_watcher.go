@@ -395,23 +395,27 @@ func (p *projectWatch) watchTree(watcher *fsnotify.Watcher, root, dir string) {
 	for len(queue) > 0 {
 		folder := queue[0]
 		queue = queue[1:]
-
-		entries, err := os.ReadDir(folder)
-		if err != nil {
-			log.Debug().Err(err).Str("path", folder).Msg("not watching a folder that cannot be read")
+		if p.watching(folder) {
 			continue
 		}
-		cost := watchCost(len(entries))
-		if !p.spend(cost) {
-			return
-		}
+
+		// Watched before it is read: a folder made inside it in between is then either in the listing or
+		// reported as created, where reading first missed it.
 		if err := watcher.Add(folder); err != nil {
-			p.forgetCost(cost)
 			if errors.Is(err, fsnotify.ErrClosed) {
 				return
 			}
 			log.Debug().Err(err).Str("path", folder).Msg("could not watch a folder; changes in it will not refresh the file browser")
 			continue
+		}
+		entries, err := os.ReadDir(folder)
+		if err != nil {
+			log.Debug().Err(err).Str("path", folder).Msg("could not list a watched folder")
+		}
+		cost := watchCost(len(entries))
+		if !p.spend(cost) {
+			watcher.Remove(folder)
+			return
 		}
 		p.mu.Lock()
 		p.tree[folder] = cost
@@ -446,10 +450,13 @@ func (p *projectWatch) spend(cost int) bool {
 	return true
 }
 
-func (p *projectWatch) forgetCost(cost int) {
+// watching says whether the walk already watches folder, which a folder created during the walk can
+// reach twice: from its parent's listing and from its own create event.
+func (p *projectWatch) watching(folder string) bool {
 	p.mu.Lock()
-	p.spent -= cost
-	p.mu.Unlock()
+	defer p.mu.Unlock()
+	_, ok := p.tree[folder]
+	return ok
 }
 
 // forget gives back what a folder's watch cost once the folder has gone.
