@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import FileBrowser from './FileBrowser';
 import { ApiError } from '@/api/client';
+import { keyboardFocus } from '@/testing/keyboardFocus';
 import { ROW_TOOLTIP_DELAY_MS } from './entryDetails';
 import { createContent, getDirectory } from './fileBrowserFakes';
 import {
@@ -309,7 +310,7 @@ describe('FileBrowser', () => {
       link.getBoundingClientRect = () => new DOMRect(5, 10, 100, 20);
       item.getBoundingClientRect = () => new DOMRect(5, 10, 100, 400);
 
-      fireEvent.focus(item);
+      keyboardFocus(item);
 
       // The row's bottom edge plus the 4px gap, not the subtree's.
       expect(screen.getByRole('tooltip', { hidden: true })).toHaveStyle({ top: '34px' });

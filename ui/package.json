@@ -67,7 +67,7 @@
   "overrides": {
     "katex": "$katex",
     "style-to-js": "^1.1.21",
-    "minimatch": "^11.0.10"
+    "minimatch": "^11.0.33"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^6.6.3",
@@ -86,12 +86,12 @@
     "eslint-plugin-react": "^7.37.4",
     "eslint-plugin-react-hooks": "^5.2.0",
     "globals": "^17.12.0",
-    "jsdom": "^26.1.0",
+    "jsdom": "^28.1.0",
     "prettier": "^3.5.3",
     "sass": "^1.77.8",
     "typescript": "~5.9",
     "typescript-eslint": "^8.70.0",
-    "vite": "^6.4.5",
+    "vite": "^6.4.6",
     "vitest": "^4.1.12"
   },
   "scripts": {

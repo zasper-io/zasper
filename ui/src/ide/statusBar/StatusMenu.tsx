@@ -79,7 +79,13 @@ export function MenuChoice({ label, meta, checked, onSelect }: MenuChoiceProps) 
         {/* The tick's place is held whether or not there is one, so the names line up. */}
         <span className="menuTick">{checked && <Icon name="check" size={12} />}</span>
         <span className="panel-row-label">{label}</span>
-        {meta !== undefined && <span className="panel-row-meta">{meta}</span>}
+        {/* A flex row draws no gap for it, but the accessible name needs the space. */}
+        {meta !== undefined && (
+          <>
+            {' '}
+            <span className="panel-row-meta">{meta}</span>
+          </>
+        )}
       </button>
     </li>
   );

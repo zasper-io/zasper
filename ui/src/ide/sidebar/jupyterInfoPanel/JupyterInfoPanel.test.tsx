@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useAtomValue } from 'jotai';
 import { Provider } from '@/testing/Provider';
+import { keyboardFocus } from '@/testing/keyboardFocus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { toast } from 'react-toastify';
@@ -310,8 +311,7 @@ describe('JupyterInfoPanel', () => {
     // rather than a pointer, because that is the half a `title` never had — and it is instant, so
     // there is no delay to run down here.
     const row = screen.getByText('Python 3').closest('button') as HTMLElement;
-    row.focus();
-    fireEvent.focusIn(row);
+    keyboardFocus(row);
     const tip = screen.getByRole('tooltip', { hidden: true });
     expect(tip).toHaveTextContent('src/demo.ipynb');
     expect(tip).toHaveTextContent('Kernel is idle');
@@ -356,8 +356,7 @@ describe('JupyterInfoPanel', () => {
     const row = screen
       .getByText('src/train.ipynb', { selector: '.panel-row-meta' })
       .closest('button');
-    (row as HTMLElement).focus();
-    fireEvent.focusIn(row as HTMLElement);
+    keyboardFocus(row as HTMLElement);
     const tip = screen.getByRole('tooltip', { hidden: true });
     expect(tip).toHaveTextContent('Memory 5.1 GB — the kernel and 4 processes it started');
     expect(tip).toHaveTextContent('GPU 0: 17.9 GB');
