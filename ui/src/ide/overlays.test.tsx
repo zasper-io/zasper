@@ -15,6 +15,7 @@ import { flushSync } from 'react-dom';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { keyboardFocus } from '@/testing/keyboardFocus';
 import Tooltip from './Tooltip';
 import {
   useDismissOnEscape,
@@ -282,11 +283,7 @@ describe('useTooltip', () => {
 
   const anchor = () => screen.getByText('anchor');
   const settle = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
-  /** The keyboard arriving, which is `:focus-visible` and so has to be a real focus. */
-  const tabTo = (element: HTMLElement) => {
-    element.focus();
-    fireEvent.focusIn(element);
-  };
+  const tabTo = keyboardFocus;
 
   it('waits out the delay before a pointer gets one', () => {
     render(<Labelled />);

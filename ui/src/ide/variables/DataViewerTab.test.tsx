@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RowQuery } from '@/api';
 import { notebookKernelMapAtom } from '@/store/kernels';
+import { keyboardFocus } from '@/testing/keyboardFocus';
 import DataViewerTab from './DataViewerTab';
 
 const queryRows = vi.fn();
@@ -225,7 +226,7 @@ describe('DataViewerTab', () => {
     const { container } = renderTab();
     await screen.findByText('row 1');
 
-    act(() => screen.getByRole('grid').focus());
+    keyboardFocus(screen.getByRole('grid'));
 
     expect(container.querySelector('td.is-selected')?.textContent).toBe('0');
   });

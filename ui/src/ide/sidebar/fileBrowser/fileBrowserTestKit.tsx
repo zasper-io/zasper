@@ -1,10 +1,11 @@
 /** Fixtures and helpers FileBrowser's tests share. The mocks are in fileBrowserFakes.ts. */
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { Provider, useAtomValue } from 'jotai';
 import { vi } from 'vitest';
 
 import FileBrowser from './FileBrowser';
 import { fileTabsAtom } from '@/store/tabState';
+import { keyboardFocus } from '@/testing/keyboardFocus';
 import { terminalsAtom } from '@/store/terminals';
 import {
   copyContent,
@@ -92,10 +93,9 @@ export function row(name: string): HTMLElement {
  */
 export function rowTooltip(name: string): string {
   const item = row(name).closest('li') as HTMLElement;
-  item.focus();
-  fireEvent.focusIn(item);
+  keyboardFocus(item);
   const text = screen.getByRole('tooltip', { hidden: true }).textContent ?? '';
-  fireEvent.focusOut(item);
+  act(() => item.blur());
   return text;
 }
 
